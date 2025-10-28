@@ -1,0 +1,147 @@
+from telegram.ext import Updater, CommandHandler, MessageHandler, Filters
+from telegram import ReplyKeyboardMarkup, KeyboardButton
+import requests
+
+# 🔐 رمز البوت من BotFather
+BOT_TOKEN = "8262094013:AAGhIKjeuQ_e-o8TEWUdwOuoYyQ7oIrn_rE"
+
+# 🧑‍💼 معرف المدير (أنت)
+SUPER_ADMIN_ID = 6295532128
+
+# 🟢 أمر /start لتسجيل الزائر وطلب رقم الهاتف
+def start(update, context):
+    user = update.effective_user
+    chat_id = update.effective_chat.id
+    source = context.args[0] if context.args else "unknown"
+    context.user_data["entry_source"] = source
+
+    keyboard = ReplyKeyboardMarkup(
+        [[KeyboardButton("📱 التالي", request_contact=True)]],
+        resize_keyboard=True,
+        one_time_keyboard=True
+    )
+
+    context.bot.send_message(
+        chat_id=chat_id,
+        text="مرحبًا بك! للمتابعة، اضغط على زر '📱 التالي' بالأسفل للدخول إلى البوت.",
+        reply_markup=keyboard
+    )
+
+# 📞 استقبال رقم الهاتف وتحليل الدولة والمدينة
+def contact_handler(update, context):
+    contact = update.message.contact
+    user = update.effective_user
+    source = context.user_data.get("entry_source", "unknown")
+
+    geo_info = {}
+    try:
+        response = requests.get("https://ipapi.co/json/")
+        if response.status_code == 200:
+            data = response.json()
+            geo_info = {
+                "country": data.get("country_name"),
+                "city": data.get("city"),
+                "region": data.get("region")
+            }
+    except:
+        geo_info = {"country": "unknown", "city": "unknown", "region": "unknown"}
+
+    print("📞 بيانات الزائر:")
+    print("الاسم:", f"{user.first_name} {user.last_name or ''}".strip())
+    print("المعرف:", user.id)
+    print("رقم الهاتف:", contact.phone_number)
+    print("المصدر:", source)
+    print("الدولة:", geo_info["country"])
+    print("المدينة:", geo_info["city"])
+
+    update.message.reply_text("✅ تم تسجيل رقمك بنجاح! يمكنك الآن متابعة استخدام البوت.")
+
+# 🆔 أمر /id لمعرفة معرفك في تيليجرام
+def show_id(update, context):
+    user_id = update.effective_user.id
+    update.message.reply_text(f"🆔 معرفك هو: {user_id}")
+
+# 📝 إضافة وظيفة جديدة
+def add_job(update, context):
+    if update.effective_user.id != SUPER_ADMIN_ID:
+        return update.message.reply_text("❌ ليس لديك صلاحية إضافة وظائف.")
+
+    update.message.reply_text("📝 أرسل عنوان الوظيفة:")
+    context.user_data["job_step"] = "title"
+
+def job_flow(update, context):
+    step = context.user_data.get("job_step")
+    if step == "title":
+        context.user_data["job_title"] = update.message.text
+        update.message.reply_text("✏️ أرسل وصف الوظيفة:")
+        context.user_data["job_step"] = "description"
+    elif step == "description":
+        context.user_data["job_description"] = update.message.text
+        context.bot_data.setdefault("jobs", []).append({
+            "title": context.user_data["job_title"],
+            "description": context.user_data["job_description"],
+            "created_by": update.effective_user.id
+        })
+        update.message.reply_text("✅ تم إنشاء الوظيفة بنجاح.")
+        context.user_data.clear()
+
+# 🔗 إنشاء رابط خاص لوظيفة
+def add_link(update, context):
+    if update.effective_user.id != SUPER_ADMIN_ID:
+        return update.message.reply_text("❌ ليس لديك صلاحية.")
+
+    try:
+        job_id = context.args[0]
+        source = context.args[1]
+        link = f"https://t.me/surejob_bot?start={job_id}_{source}"
+        update.message.reply_text(f"✅ رابط المصدر:\n{link}")
+    except:
+        update.message.reply_text("❌ استخدم الصيغة: /add_link job123 facebook")
+
+# 📋 عرض الوظائف
+def list_jobs(update, context):
+    jobs = context.bot_data.get("jobs", [])
+    if not jobs:
+        return update.message.reply_text("لا توجد وظائف حالياً.")
+    msg = "📋 الوظائف المتاحة:\n"
+    for i, job in enumerate(jobs, 1):
+        msg += f"{i}. {job['title']}\n{job['description']}\n\n"
+    update.message.reply_text(msg)
+
+# 📊 لوحة تحكم المدير
+def dashboard(update, context):
+    if update.effective_user.id != SUPER_ADMIN_ID:
+        return update.message.reply_text("❌ هذه الصفحة خاصة بالمدير.")
+
+    jobs = context.bot_data.get("jobs", [])
+    total_jobs = len(jobs)
+    msg = f"""
+📊 لوحة التحكم الخاصة بك:
+
+- عدد الوظائف: {total_jobs}
+- عدد الزوار: غير متوفر حالياً
+- صلاحياتك: مدير النظام ✅
+
+استخدم الأوامر التالية:
+- /add_job لإضافة وظيفة
+- /jobs لعرض الوظائف
+- /add_link لإنشاء رابط خاص
+- /id لمعرفة معرفك
+"""
+    update.message.reply_text(msg)
+
+# 🚀 تشغيل البوت وربط الأوامر
+updater = Updater(BOT_TOKEN)
+dp = updater.dispatcher
+
+dp.add_handler(CommandHandler("start", start))
+dp.add_handler(MessageHandler(Filters.contact, contact_handler))
+dp.add_handler(CommandHandler("id", show_id))
+dp.add_handler(CommandHandler("add_job", add_job))
+dp.add_handler(MessageHandler(Filters.text & ~Filters.command, job_flow))
+dp.add_handler(CommandHandler("add_link", add_link))
+dp.add_handler(CommandHandler("jobs", list_jobs))
+dp.add_handler(CommandHandler("dashboard", dashboard))
+
+updater.start_polling()
+updater.idle()
